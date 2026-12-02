@@ -105,11 +105,13 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
 
         return out
 
-#splittingthe data into train, validation and test sets
+# splittingthe data into train, validation and test sets (x, y)
 def split(df: pd.DataFrame):
     x = df[cfg.FEATURES].copy()
 
     y = df[cfg.TARGET].copy()
 
     return train_test_split(x, y, test_size=0.2, stratify=y, random_state=cfg.SEED)
-#stratify y ensures 33.5% abnormal rate is identical in both  training and testing sets. 
+# stratify y ensures 33.5% abnormal rate is identical in both  training and testing sets. 
+# 80:20 split
+# random state of 42ensures reproducibility of the split 
