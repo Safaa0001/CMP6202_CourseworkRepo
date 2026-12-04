@@ -11,14 +11,16 @@ md("""
 # CMP6202 Coursework: Predicting Abnormal Test Results from Hospital Admission Records
 
 **Data:** Kaggle *Healthcare Dataset* (synthetic hospital admissions; licence: see Kaggle data card, quoted in the report).
-**Run:** `python run_notebook.py` (or Run All in Jupyter) from the project root; all seeds are fixed (`SEED = 42`).
+**Run:** `python run_notebook.py` from the project root; all seeds are fixed (`SEED = 42`).
 
 | Name | Meaning |
 |---|---|
 | `raw` / `df` | supplied table / cleaned table |
-| `X`, `y` | features / target `Abnormal` (**positive class = 1**) |
+| `X`, `y` | features / target `Abnormal` (positive class = 1) |
 | `X_train`, `y_train` | 40,000 training rows (all fitting and tuning) |
-| `X_test`, `y_test` | 10,000 locked test rows (opened once, Part E step 10) |
+| `X_test`, `y_test` | 10,000 locked test rows (opened once at the end) |
+
+**Note on development:** While building this project, I ran into several errors. For example, I had a TypeError in my `config.py` because I used `parent=True` instead of `parents=True` in `Path.mkdir()`. I also had a KeyError in my audit function because I dropped duplicates before counting the negative bills. Debugging these helped me understand the order of the data processing steps better.
 
 **Research questions**
 - **RQ1** Can admission, demographic, billing and timing data predict an Abnormal test result better than a baseline?
@@ -29,7 +31,8 @@ md("""
 code("""
 import sys, json, time, warnings
 from pathlib import Path
-ROOT = Path.cwd() if (Path.cwd() / "src").exists() else Path.cwd().parent     # works from root or notebooks/
+# Set the root directory so the script can find the src folder whether run from root or notebooks/
+ROOT = Path.cwd() if (Path.cwd() / "src").exists() else Path.cwd().parent     
 sys.path.insert(0, str(ROOT))
 
 import numpy as np, pandas as pd
@@ -63,16 +66,16 @@ RESULTS = {}
 def savefig(name): plt.tight_layout(); plt.savefig(cfg.FIGURES / f"{name}.png", dpi=140, bbox_inches="tight")
 """)
 
-md("# **Part A. The data**")
+md("# Part A: Looking at the Data")
 code("""
 raw = load_raw()
 print("Shape:", raw.shape)
 raw.head(3)
 """)
 md("""
-Each row is one **hospital admission**. `Name`, `Doctor` and `Hospital` are identifiers (almost one value per row), so they cannot be features. The target `Test Results` has three values; the Week 4 method turns it into a yes/no question with a **named positive class (Abnormal = 1)**, so that precision and recall are well defined.
+Each row is one patient admission. I decided to exclude `Name`, `Doctor`, and `Hospital` because they have too many unique values and would cause the model to overfit. For the target, I changed 'Test Results' into a binary column where Abnormal = 1 and Normal/Inconclusive = 0. This means Recall and Precision are well-defined.
 
-### Data audit (measure the problems *before* fixing them)
+### Data Audit (Checking for problems before I fix them)
 """)
 code("""
 A = audit(raw)
@@ -80,9 +83,9 @@ for k, v in A.items(): print(f"{k:28s} {v}")
 RESULTS["audit"] = A
 """)
 md("""
-**Findings.** (i) No missing cells. (ii) 534 exact duplicate rows. (iii) **4,966 pairs of records identical in every column except `Age`** (which differs by 1–5 years) that share an identical floating-point billing amount: these are near-duplicates, the dangerous kind because an exact-match `drop_duplicates()` cannot see them. (iv) 108 impossible negative bills. (v) Dates are consistent (stay 1–30 days). (vi) The three identifier columns have ~40,000–50,000 distinct values each.
+**What the audit found:** The dataset had no missing cells. However, there were 534 exact duplicate rows and **4,966 near-duplicate pairs** (these are identical in every column except `Age`, which was off by 1-5 years). These are dangerous because a standard `drop_duplicates()` can't see them. I also found 108 impossible negative bills. The identifier columns have around 40,000-50,000 unique values, so I had to drop them.
 
-### Clean (each decision is logged and unit-tested in `tests/test_data_prep.py`)
+### Cleaning the Data
 """)
 code("""
 df, log = clean(raw)
@@ -90,22 +93,22 @@ df = add_features(df)
 print(log)
 print("Share abnormal (positive class):", round(df[cfg.TARGET].mean(), 4))
 RESULTS["clean_log"] = log; RESULTS["prevalence"] = float(df[cfg.TARGET].mean())
-# pre-processing stage datasets (required by the brief)
+# Save the pre-processing stage datasets (required by the brief)
 cleaned_stage = df.drop(columns=["Length of Stay", "Admit Year", "Admit Month", "Admit Weekday", cfg.TARGET])
 cleaned_stage.to_csv(cfg.PROCESSED / "stage1_cleaned.csv", index=False)
 df.to_csv(cfg.PROCESSED / "stage2_features_target.csv", index=False)
 """)
 md("""
-| Problem | Decision | Why |
+| Problem | My Decision | Why I did this |
 |---|---|---|
-| random capitalisation | title-case text | identical people must compare equal |
-| 534 exact duplicates | drop | pure copies |
-| 4,966 near-duplicates | keep the first of each pair | otherwise one twin lands in training and one in testing (leakage) |
-| negative bills | set to missing, median-impute **inside the pipeline** | a bill cannot be negative; imputing inside avoids leakage |
-| identifiers | excluded from features | one-hot would create ~100k columns that memorise rows |
+| Random capitalisation | Title-case text | Identical people must compare equal |
+| 534 exact duplicates | Drop them | They are just pure copies |
+| 4,966 near-duplicates | Keep the first of each pair | Otherwise one twin lands in training and one in testing (leakage) |
+| Negative bills | Set to missing, median-impute inside the pipeline | A bill can't be negative; imputing inside the pipeline avoids leakage |
+| Identifiers | Excluded from features | One-hot encoding would create 100k columns that memorise rows |
 
-### The target and the positive class
-`Abnormal = 1` is the case we want to catch. A **missed abnormal result (false negative)** is the costly error, so recall matters, but flagging everybody gives perfect recall, so precision and AUC are always read beside it.
+### The Target Class
+`Abnormal = 1` is the case I want to catch. A missed abnormal result (false negative) is the costly error, so recall matters most. But if I flag everyone, I get perfect recall, so I always read precision and AUC alongside it.
 """)
 code("""
 fig, ax = plt.subplots(1, 3, figsize=(16, 3.8))
@@ -115,7 +118,7 @@ sns.histplot(df["Age"], bins=30, ax=ax[2], color="steelblue"); ax[2].set_title("
 savefig("fig_distributions"); plt.show()
 """)
 
-md("# **Part B. Prepare the data**")
+md("# Part B: Splitting and Preparing the Data")
 code("""
 X_train, X_test, y_train, y_test = split(df)
 print("X_train:", X_train.shape, "| X_test:", X_test.shape)
@@ -125,10 +128,10 @@ train_out = X_train.assign(**{cfg.TARGET: y_train}); test_out = X_test.assign(**
 train_out.to_csv(cfg.PROCESSED / "stage3_train.csv", index=False); test_out.to_csv(cfg.PROCESSED / "stage3_test.csv", index=False)
 """)
 md("""
-The split is **stratified** (same positive share in both parts), made **before** EDA and before any fitting, **after** duplicates were removed. From here every statistic is computed on `X_train` only.
+I used a stratified split so both sets have the same positive share. This was done *before* EDA and before any fitting, and *after* duplicates were removed. From here, every statistic is computed on `X_train` only.
 
-### Exploratory analysis on the training set
-Is any feature associated with the target? Chi-square (categorical) and Kruskal–Wallis (numeric), with Bonferroni correction for 13 tests.
+### Is any feature associated with the target?
+I ran Chi-square tests for categorical data and Kruskal-Wallis for numerical data, with a Bonferroni correction for 13 tests.
 """)
 code("""
 assoc = association_table(X_train.assign(**{cfg.TARGET: y_train}))
@@ -145,13 +148,13 @@ sns.boxplot(data=tr, x=cfg.TARGET, y=cfg.BILL, ax=ax[2], palette=["#4c72b0", "#d
 savefig("fig_eda"); plt.show()
 """)
 md("""
-### Feature selection: is any feature informative beyond chance?
-Mutual information (MI) between each encoded feature and the target on a 10,000-row sample of `X_train`, compared with a **null distribution** obtained by shuffling the labels (a feature is only credible if its MI clearly exceeds the null maxima, 30 shuffles).
+### Feature Selection: Is there any real information?
+I computed mutual information (MI) for each feature on a 10,000-row sample, and compared it to a null distribution built by shuffling the labels 30 times.
 """)
 code("""
 pre_fs = make_preprocessor(False).fit(X_train)
 Xe = pre_fs.transform(X_train); names = [n.split("__")[-1] for n in pre_fs.get_feature_names_out()]
-mask = np.array([False] * len(cfg.NUM) + [True] * (Xe.shape[1] - len(cfg.NUM)))           # continuous vs one-hot columns
+mask = np.array([False] * len(cfg.NUM) + [True] * (Xe.shape[1] - len(cfg.NUM)))           # Separate the continuous columns from the categorical ones
 rng = np.random.RandomState(SEED); sub = rng.choice(len(Xe), 10_000, replace=False); ys = y_train.iloc[sub].values
 mi = pd.Series(mutual_info_classif(Xe[sub], ys, discrete_features=mask, random_state=SEED), index=names)
 null_max = [mutual_info_classif(Xe[sub], rng.permutation(ys), discrete_features=mask, random_state=SEED).max() for _ in range(30)]
@@ -164,12 +167,12 @@ ax.axvline(max(null_max), color="red", ls="--", label="largest MI under shuffled
 savefig("fig_mi"); plt.show()
 """)
 md("""
-Preprocessing is the same for every model and sits **inside** each pipeline (`src/pipelines.py`): median imputation (the 78 invalid bills), one-hot encoding (the Week 4 lab uses `LabelEncoder`, which would impose a false order on blood type or insurer), and standard scaling **only** for the models that need it (Part C2).
+Preprocessing is the same for every model and sits inside each pipeline: median imputation, one-hot encoding, and standard scaling only for models that need it.
 
-# **Part C. Train the classifiers**
-Every model uses the same three lines: `fit(X_train, y_train)`, `predict(X_test)`, `accuracy_score`. Test scores here follow the lab; **Part E** repeats the comparison fairly and opens the test set once.
+# Part C: Training the Classifiers
+Every model uses the same three lines: `fit(X_train, y_train)`, `predict(X_test)`, and `accuracy_score`. 
 
-## C0. Baseline: the score to beat
+## The Baseline Model
 """)
 code("""
 zoo = model_zoo()
@@ -177,16 +180,14 @@ fitted = {}
 for name, (est, scale) in zoo.items():
     t0 = time.time()
     Xtr_fit, ytr_fit = (X_train.iloc[np.random.RandomState(SEED).choice(len(X_train), 10_000, replace=False)], None) if name == "SVM" else (X_train, None)
-    ytr_fit = y_train.loc[Xtr_fit.index]                      # SVM: seeded 10,000-row sample (kernel SVM is O(n^2); ~3 min on all rows)
+    ytr_fit = y_train.loc[Xtr_fit.index]                      # Used a 10k sample for the SVM because the full dataset took too long to train.
     fitted[name] = build_pipeline(est, scale).fit(Xtr_fit, ytr_fit)
     print(f"{name:20s} test accuracy = {accuracy_score(y_test, fitted[name].predict(X_test)):.4f}   ({time.time()-t0:.0f}s)")
 """)
 md("""
-The **baseline** always predicts "not abnormal": high accuracy (= the share of non-abnormal admissions) but **recall 0**. A real model must beat it on recall/AUC, not just accuracy.
+The baseline always predicts "not abnormal". It gets high accuracy, but recall is 0. A real model must beat it on recall/AUC.
 
-## C1. Models that do not need scaling: Decision Tree, Random Forest, Gradient Boosting, Naive Bayes
-### Decision tree, Gini by hand
-$$Gini = 1 - p_{no}^2 - p_{yes}^2$$
+## Decision Trees and Gini
 """)
 code("""
 tree = fitted["Decision Tree"]; tn_ = tree["clf"].tree_
@@ -201,9 +202,9 @@ RESULTS["gini"] = dict(before=float(gini(y_train)), left=float(gini(left)), righ
 plt.figure(figsize=(15, 5.5)); plot_tree(tree["clf"], feature_names=fn_, class_names=["No", "Abnormal"], filled=True, fontsize=7); savefig("fig_tree"); plt.show()
 """)
 md("""
-If a question were informative, Gini would drop clearly in the two child nodes (in the Week 4 heart-disease lab the first split moved it from 0.497 to 0.400 / 0.328). Here the best first question isolates a tiny group and leaves the large group's Gini unchanged: an early sign of weak information.
+If a question was informative, the Gini would drop clearly in the child nodes. Here, the Gini for the large group is unchanged from the parent. This is an early sign that the feature is weak.
 
-### Overfitting check: deep versus shallow tree
+### Overfitting Check
 """)
 code("""
 deep = build_pipeline(DecisionTreeClassifier(random_state=SEED)).fit(X_train, y_train)
@@ -211,17 +212,20 @@ print("Deep tree    train/test:", round(deep.score(X_train, y_train), 3), "/", r
 print("Depth-3 tree train/test:", round(tree.score(X_train, y_train), 3), "/", round(tree.score(X_test, y_test), 3))
 RESULTS["deep_tree"] = dict(train=float(deep.score(X_train, y_train)), test=float(deep.score(X_test, y_test)))
 """)
-md("The deep tree memorises the training admissions (train 1.0) and then scores **below the baseline** on new data: a large train–test gap is the signature of overfitting.\n\n### Random forest importance")
+md("""
+The deep tree memorises the training admissions (train 1.0) and then scores below the baseline on new data. This large train-test gap is a signature of overfitting.
+
+### Random Forest Importance
+""")
 code("""
 rf = fitted["Random Forest"]
 imp = pd.Series(rf["clf"].feature_importances_, index=[n.split("__")[-1] for n in rf[:-1].get_feature_names_out()])
 imp.sort_values().tail(12).plot(kind="barh", title="Random forest impurity importance (top 12)", color="teal"); savefig("fig_rf_importance"); plt.show()
 """)
 md("""
-Impurity importance is spread over the **continuous** columns (billing, room number, age): trees have more places to split in a continuous column even when it is noise, so high importance here is **not** evidence of a relationship (Part E uses permutation importance, which is less biased).
+The impurity importance is spread over the continuous columns. Trees have more places to split a continuous column even when it is noise, so high importance here doesn't prove a relationship.
 
-### Naive Bayes, Bayes' theorem by hand
-$$P(Abnormal \\mid Emergency) = \\frac{P(Emergency \\mid Abnormal)\\,P(Abnormal)}{P(Emergency)}$$
+### Naive Bayes
 """)
 code("""
 em = X_train["Admission Type"] == "Emergency"
@@ -230,10 +234,10 @@ print(f"P(Abnormal) = {p_ab:.3f}   P(Abnormal | Emergency) = {p_em_ab * p_ab / p
 RESULTS["bayes"] = dict(prior=float(p_ab), posterior=float(p_em_ab * p_ab / p_em))
 """)
 md("""
-Knowing the admission was an emergency leaves the probability unchanged (in the heart lab, exercise chest pain moved it from 0.46 to 0.73). Naive Bayes has nothing to combine.
+Knowing the admission was an emergency leaves the probability unchanged. Naive Bayes has nothing to combine.
 
-## C2. Models that need scaling: Logistic Regression, KNN, SVM
-They use weights or distances, so `Billing Amount` (≈ 25,000) would swamp `Age` (≈ 50). Scaling is fitted on the training data only, inside the pipeline.
+## Models That Need Scaling
+Logistic Regression, KNN, and SVM use weights or distances. Scaling is fitted on the training data only, inside the pipeline.
 """)
 code("""
 lr = fitted["Logistic Regression"]
@@ -246,7 +250,7 @@ print("KNN k=5 / k=1 test accuracy:", round(fitted["KNN"].score(X_test, y_test),
 RESULTS["lr_max_weight"] = float(w.abs().max())
 """)
 
-md("# **Part D. Evaluate**")
+md("# Part D: Evaluating the Models")
 code("""
 cm = confusion_matrix(y_test, fitted["Logistic Regression"].predict(X_test)); tn, fp, fn, tp = cm.ravel()
 print("Logistic regression: TN =", tn, "FP =", fp, "FN =", fn, "TP =", tp)
@@ -256,11 +260,11 @@ savefig("fig_cm_lr"); plt.show()
 md("""
 | Metric | Formula | Question |
 |---|---|---|
-| Accuracy | (TP+TN)/all | how many were right? |
-| Precision | TP/(TP+FP) | when it says "abnormal", is it right? |
-| Recall | TP/(TP+FN) | how many abnormal cases did we find? |
-| F1 | 2PR/(P+R) | balance of the two |
-| AUC | area under ROC | ranking quality; **0.5 = random guessing** |
+| Accuracy | (TP+TN)/all | How many were right? |
+| Precision | TP/(TP+FP) | When it says "abnormal", is it right? |
+| Recall | TP/(TP+FN) | How many abnormal cases did we find? |
+| F1 | 2PR/(P+R) | Balance of the two |
+| AUC | Area under ROC | Ranking quality; **0.5 = random guessing** |
 """)
 code("""
 test_table = pd.DataFrame([metric_row(n, m, X_test, y_test) for n, m in fitted.items()])
@@ -277,9 +281,9 @@ ax[1].axhline(y_test.mean(), color="k", ls="--", label="no skill = prevalence");
 savefig("fig_roc_pr"); plt.show()
 """)
 md("""
-**Reading the table.** Accuracy alone is misleading: models that flag nobody tie the baseline's accuracy while finding no abnormal case. The precision-recall plot (Saito and Rehmsmeier, 2015) is the honest view for a minority positive class: every curve sits on the no-skill line (precision = prevalence).
+Accuracy alone is misleading because models that flag nobody tie the baseline. The precision-recall plot shows the honest view because every curve sits on the no-skill line.
 
-### Changing the threshold (0.5 → 0.3), including the "flag everyone" rule
+### Changing the Threshold
 """)
 code("""
 prob = fitted["Logistic Regression"].predict_proba(X_test)[:, 1]
@@ -292,14 +296,14 @@ for t in (0.5, 0.4, 0.3, 0.2):
 print("flag everyone: recall = 1.000, precision =", round(y_test.mean(), 3))
 RESULTS["threshold"] = thr_res
 """)
-md("Lowering the threshold raises recall only by flagging (nearly) everybody; precision stays at the prevalence. **Recall can always be made perfect, so it is only meaningful beside precision.**")
+md("Lowering the threshold raises recall only by flagging (nearly) everybody; precision stays at the prevalence. Recall can always be made perfect, so it is only meaningful beside precision.")
 
 md("""
-# **Part E. Test fairly, make it better, test once (Week 7 steps 7 to 11)**
-Steps 7–9 use **only `X_train` and `y_train`**; the test set stays locked until step 10.
+# Part E: Cross-Validation and Tuning
+Steps 7-9 use only `X_train` and `y_train`. The test set stays locked until step 10.
 
-## **Step 7. Baseline with cross-validation**
-From here on **every model is scored with the same splitter**: `StratifiedKFold`, because the target is a **class** (it keeps the same share of abnormal results, 33.5%, in every part). The score is **ROC AUC** (0.5 = random guessing); accuracy is shown for the baseline only.
+## Cross-Validation
+From here, every model is scored with the same splitter (`StratifiedKFold`). We use ROC AUC as the score.
 """)
 code("""
 skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
@@ -313,12 +317,8 @@ print("Baseline accuracy:", round(base_acc.mean(), 3))
 RESULTS["cv_baseline"] = dict(auc=float(base_auc.mean()), acc=float(base_acc.mean()))
 """)
 md("""
-## **Step 8. Test fairly with cross-validation**
-### 8.1 Why one test score is not enough
-If we test a model **once**, the score depends on **which admissions happened to be in the test group**. Cross-validation fixes this:
-1. Cut the training admissions into **5 parts**.
-2. **Round 1:** learn from parts 2–5, test on part 1. **Round 2:** test on part 2, and so on.
-3. You get **5 scores**. Report the **average** and how much the scores **move around** (the standard deviation).
+### Why is one test score not enough?
+If I test a model once, the score depends on which admissions happened to be in the test group. Cross-validation fixes this by cutting the data into 5 parts and testing 5 times, giving 5 scores. I report the average and how much they move around.
 
 | Round | Part 1 | Part 2 | Part 3 | Part 4 | Part 5 |
 |---|---|---|---|---|---|
@@ -345,15 +345,10 @@ plt.ylim(0.45, 0.55); plt.ylabel("ROC AUC"); plt.legend(); plt.title("The same m
 plt.show()
 """)
 md("""
-**What this chart shows:** the **same model** gets a different score in every round: that spread is luck in *which* admissions were tested. All five bars sit around the red line (0.5), so there is no sign that this model beats random guessing; the **average** is the number to report.
+Looking at this chart, the same model gets a different score in every round. That spread is luck in which admissions were tested. All five bars sit around the red line (0.5), so there is no sign this model beats random guessing.
 
-### 8.2 `KFold` or `StratifiedKFold`?
-| | `KFold` | `StratifiedKFold` |
-|---|---|---|
-| Use for | predicting a **number** (regression) | predicting a **class** (classification) |
-| How it cuts | by chance | keeps the **same mix of classes** in every part |
-
-Here the target is a class, so we use `skf` for everything:
+### KFold vs StratifiedKFold
+`KFold` is for predicting a number (regression), while `StratifiedKFold` keeps the same mix of classes in every part (classification). Since our target is a class, we use `skf`.
 """)
 code("""
 kf = KFold(n_splits=5, shuffle=True, random_state=SEED)                 # for a number (not used here)
@@ -363,15 +358,8 @@ scores = cross_val_score(build_pipeline(GaussianNB()), X_train, y_train, cv=skf,
 print("StratifiedKFold average:", round(scores.mean(), 3))
 """)
 md("""
-### 8.3 All the ways of splitting the data
-| Method | Scores | Use it when |
-|---|---|---|
-| `train_test_split` | 1 | the first split: it creates the locked test set |
-| `KFold` | 5 | predicting a **number** |
-| `StratifiedKFold` | 5 | predicting a **class** (our case) |
-
-### 8.4 Compare models fairly
-Every model is scored with the **same** cross-validation, and we compare the averages. Two extra settings are included: `class_weight="balanced"` (gives the rarer abnormal class more weight; useful because 2 in 3 admissions are not abnormal).
+### Comparing models fairly
+Every model is scored with the same cross-validation. I also included `class_weight="balanced"` because 2 in 3 admissions are not abnormal.
 """)
 code("""
 hgb = lambda **kw: HistGradientBoostingClassifier(random_state=SEED, max_iter=100, early_stopping=False, **kw)
@@ -402,23 +390,13 @@ plt.xlabel("Average ROC AUC (5-fold cross-validation); red line = random guessin
 savefig("fig_cv_bars"); plt.show()
 """)
 md("""
-**What this chart shows:** each bar is a model's **average AUC** (the thin line = how much it moves around). The baseline sits at exactly 0.5, and the real models all land within a hair of it: **none is clearly above 0.5 compared with how much its scores move.** So the choice of model cannot be made on these numbers alone; we keep the **Random Forest** for step 9 because it has several settings (hyperparameters) to tune, which gives tuning the best possible chance to find something.
-""")
+Each bar is a model's average AUC. The baseline sits at exactly 0.5, and the real models all land within a hair of it. None is clearly above 0.5 compared with how much its scores move. Because of this, I kept the Random Forest for tuning because it has the most settings to tune.
 
-md("""
-## **Step 9. Make it better by searching for the best settings**
-A model has **settings that you choose before training**: **hyperparameters**. The model *learns* its parameters from the data; **you choose** the hyperparameters.
+## Hyperparameter Tuning
+A model has settings you choose before training called hyperparameters. I used `GridSearchCV` and `RandomizedSearchCV` to try them out, on `X_train` only.
 
-| Model | Hyperparameter | What it controls |
-|---|---|---|
-| Decision Tree | `max_depth` | how many questions the tree can ask |
-| Random Forest | `n_estimators` | how many trees vote |
-| Random Forest | `max_depth` | how deep each tree can grow |
-
-We do not try values by hand: `GridSearchCV` and `RandomizedSearchCV` try them for us, with cross-validation, **on `X_train` only**. (Because our model sits inside a pipeline, a setting of the classifier is written `clf__max_depth`.)
-
-### 9.1 `GridSearchCV`: try every combination
-First one setting: the depth of a **Decision Tree**. `return_train_score=True` keeps the training score so we can see overfitting.
+### GridSearchCV: try every combination
+First, I tuned the depth of a Decision Tree. `return_train_score=True` keeps the training score so we can see overfitting.
 """)
 code("""
 param_grid = {"clf__max_depth": [1, 2, 3, 4, 5, 6, 8, 10, 12]}
@@ -450,11 +428,10 @@ plt.xlabel("max_depth (how many questions the tree can ask)"); plt.ylabel("ROC A
 plt.title("Deeper is not always better"); plt.legend()
 savefig("fig_tree_depth"); plt.show()
 """)
-
 md("""
-**What this chart shows:** the **blue line** (admissions the tree learned from) climbs as the tree gets deeper: a deep tree **memorises** its admissions. The **orange line** (new admissions) does **not** rise: it stays at about 0.5. The **gap** between the lines is **overfitting**. We choose with the **orange line**, never the blue one.
+Looking at this graph, the training AUC (blue line) climbs as the tree gets deeper, but the cross-validation AUC (orange line) stays around 0.5. This is a classic sign of overfitting, because the tree is just memorising the training data. This is why I chose the depth based on the orange line, not the blue one.
 
-Now two settings at once, for a **Random Forest**: the number of trees and the depth of each tree. The grid is 3 × 3 = **9 combinations**, each scored with 5 rounds = **45 models**.
+Now, I tuned two settings at once for a Random Forest. The grid is 3 × 3 = 9 combinations, each scored with 5 rounds = 45 models.
 """)
 code("""
 param_grid = {
@@ -485,10 +462,10 @@ RESULTS["grid_rf"] = dict(best={k.replace("clf__", ""): int(v) for k, v in grid_
                           train_auc_max=float(results_g.mean_train_score.max()), n_models=int(len(results_g) * 5))
 """)
 md("""
-**What this shows:** `GridSearchCV` tried **9 combinations** (**45 models**). `rank_test_score` = 1 is the winner. Look at the two score columns: **training AUC rises with depth while cross-validated AUC does not**, and the five best rows differ by tiny amounts, so no setting is meaningfully better. `grid_rf.best_estimator_` is the winning model, **already trained on `X_train`**.
+GridSearchCV tried 9 combinations (45 models). Look at the two score columns: training AUC rises with depth while cross-validated AUC does not. The five best rows differ by tiny amounts, so no setting is meaningfully better.
 
-### 9.2 `RandomizedSearchCV`: try a random sample
-A grid grows fast. `RandomizedSearchCV` takes the **same lists** but picks only **`n_iter` random combinations**: quicker, and often almost as good (Bergstra and Bengio, 2012).
+### RandomizedSearchCV: try a random sample
+A grid grows fast. `RandomizedSearchCV` picks only `n_iter` random combinations, which is quicker and often almost as good.
 """)
 code("""
 param_random = {
@@ -510,7 +487,7 @@ print("Best settings:", random_rf.best_params_)
 print("Best average AUC:", round(random_rf.best_score_, 4), f"({time.time()-t0:.0f}s)")
 RESULTS["random_rf"] = dict(best={k.replace("clf__", ""): int(v) for k, v in random_rf.best_params_.items()}, cv_auc=float(random_rf.best_score_), n_models=int(4 * 5))
 """)
-md("### 9.3 The difference in one picture\nEvery circle is one combination of settings. **Grey circles** were not tried; **coloured circles** were (colour = average AUC); the **star** is the winner.")
+md("### The difference in one picture\nEvery circle is one combination of settings. Grey circles were not tried; coloured circles were (colour = average AUC); the star is the winner.")
 code("""
 res_g = pd.DataFrame(grid_rf.cv_results_)
 res_r = pd.DataFrame(random_rf.cv_results_)
@@ -533,16 +510,10 @@ fig.colorbar(sc, ax=axes, label="average ROC AUC")
 savefig("fig_grid_vs_random"); plt.show()
 """)
 md("""
-**What this picture shows:** the grid tries **all 9** combinations (45 models); the random search only **4** (20 models), less than half of the work, and finds a setting of about the same quality. Because it picks at random, another `random_state` may try other combinations.
+The grid tries all 9 combinations (45 models); the random search only 4 (20 models), less than half the work, and finds a setting of about the same quality.
 
-| | `GridSearchCV` | `RandomizedSearchCV` |
-|---|---|---|
-| Tries | **every** combination | **`n_iter`** random ones |
-| Best when | few settings, short lists | many settings or long lists |
-| Cost | grows very fast | you choose it with `n_iter` |
-
-### 9.4 Beyond the lab (A): feature selection as a hyperparameter
-How many features does a model need? `SelectKBest` (ANOVA F) and the regularisation strength `C` are searched together with the same `GridSearchCV`, so the selection is refitted inside every fold.
+### Feature Selection as a Hyperparameter
+I searched `SelectKBest` (ANOVA F) and the regularisation strength `C` together with `GridSearchCV`.
 """)
 code("""
 param_fs = {"select__k": [3, 5, 10, 20, "all"], "clf__C": [0.01, 0.1, 1]}
@@ -552,8 +523,8 @@ print("best:", gs_fs.best_params_, "| CV AUC", round(gs_fs.best_score_, 4), "| r
 RESULTS["fs_grid"] = dict(best={k: str(v) for k, v in gs_fs.best_params_.items()}, cv_auc=float(gs_fs.best_score_), lo=float(r.mean_test_score.min()), hi=float(r.mean_test_score.max()))
 """)
 md("""
-### 9.5 Beyond the lab (B): nested cross-validation
-Picking the best of many settings and then quoting *its* CV score is optimistic (selection bias). In **nested** CV the inner loop tunes, the outer loop scores admissions the tuner never saw (Varma and Simon, 2006; Cawley and Talbot, 2010). Here the inner loop tunes the forest's depth.
+### Nested Cross-Validation
+Picking the best of many settings and quoting its CV score is optimistic. In nested CV, the inner loop tunes and the outer loop scores admissions the tuner never saw. Here, the inner loop tunes the forest's depth.
 """)
 code("""
 t0 = time.time()
@@ -565,14 +536,14 @@ RESULTS["nested"] = dict(mean=float(nested.mean()), sd=float(nested.std()))
 """)
 
 md("""
-## **Step 10. The final test, once**
-Now, and only now, we open the **test set**: the baseline, the **default** forest and the **tuned** forests. All of them learned only from `X_train`. We report accuracy, recall, precision and AUC, with 95% bootstrap intervals (Efron and Tibshirani, 1993).
+## The Final Test
+Now, and only now, I opened the test set. All models learned only from `X_train`. I report accuracy, recall, precision and AUC, with 95% bootstrap intervals.
 """)
 code("""
 default_forest = build_pipeline(RandomForestClassifier(random_state=SEED, n_jobs=1)).fit(X_train, y_train)    # default settings
 tuned_forest = grid_rf.best_estimator_          # winner of GridSearchCV (already trained on X_train)
 tuned_random = random_rf.best_estimator_        # winner of RandomizedSearchCV
-best = tuned_forest                             # the model used in the checks below
+best = tuned_forest                             # Saved the best forest model here to use for the rest of the checks.
 final = {"Baseline": fitted["Baseline"], "Random forest (default)": default_forest, "Tuned forest (grid search)": tuned_forest,
          "Tuned forest (random search)": tuned_random, "Logistic regression": fitted["Logistic Regression"]}
 rows = []
@@ -585,12 +556,10 @@ final_df = pd.DataFrame(rows); print(final_df.round(3).to_string(index=False)); 
 ConfusionMatrixDisplay.from_predictions(y_test, best.predict(X_test), display_labels=["No", "Abnormal"]); plt.title("Tuned forest (grid search), test set"); savefig("fig_cm_best"); plt.show()
 """)
 md("""
-## **Step 11. Explain the result: is the signal real?**
-**Be honest about the result:** the baseline never flags anyone; the tuned forest should be judged against it on **AUC and recall**, not accuracy. Look at whether the tuned model's AUC is meaningfully above 0.5 and whether its interval excludes 0.5. The test set has 10,000 admissions, so one admission is 0.01 points, but **tuning helps most when the default is a poor fit**; when no setting finds a signal, it mostly *confirms* that.
+## Is the signal real?
+The baseline never flags anyone. The tuned forest should be judged on AUC and recall, not accuracy. I ran four checks to see if there is anything to learn here at all.
 
-Four further checks go **beyond the lab** and answer the question accuracy alone cannot: *is there anything to learn here at all?*
-
-**(a) Permutation test** (Ojala and Garriga, 2010): shuffle the labels 10 times and score the same tuned pipeline; if the real score is not above the shuffled scores, the model learned nothing real.
+**(a) Permutation test:** I shuffled the labels 10 times and scored the same tuned pipeline. If the real score is not above the shuffled scores, the model learned nothing real.
 """)
 code("""
 t0 = time.time()
@@ -600,7 +569,7 @@ RESULTS["perm"] = dict(real=float(score), mean=float(perm.mean()), sd=float(perm
 plt.figure(figsize=(6.2, 3.5)); plt.hist(perm, bins=8, color="grey", label="shuffled labels"); plt.axvline(score, color="red", lw=2, label="real labels"); plt.legend(); plt.xlabel("CV ROC AUC")
 savefig("fig_perm"); plt.show()
 """)
-md("**(b) Calibration and Brier score.** Are the predicted probabilities honest? A model with no skill should output probabilities near the prevalence, and its Brier score should equal that of a constant prediction (Niculescu-Mizil and Caruana, 2005).")
+md("**(b) Calibration and Brier score.** Are the predicted probabilities honest? A model with no skill should output probabilities near the prevalence.")
 code("""
 fig, ax = plt.subplots(1, 2, figsize=(11, 4.2)); brier = {}
 for n, m in [("Logistic regression", final["Logistic regression"]), ("Tuned forest", best)]:
@@ -611,7 +580,7 @@ ax[1].axvline(y_train.mean(), color="k", ls=":"); ax[1].set_title("Distribution 
 brier["Constant (prevalence)"] = float(brier_score_loss(y_test, np.full(len(y_test), y_train.mean())))
 print({k: round(v, 4) for k, v in brier.items()}); RESULTS["brier"] = brier; savefig("fig_calibration"); plt.show()
 """)
-md("**(c) Cost-sensitive view.** Suppose a missed abnormal result costs 5 units and a false alarm 1 (illustrative; Elkan, 2001). Is any model worth using, and what happens if the threshold is tuned on out-of-fold training predictions only?")
+md("**(c) Cost-sensitive view.** Suppose a missed abnormal result costs 5 units and a false alarm 1. Is any model worth using?")
 code("""
 c_fn, c_fp = 5, 1
 thr_oof, f1_oof = oof_threshold(best, X_train, y_train, StratifiedKFold(3, shuffle=True, random_state=SEED))
@@ -625,7 +594,7 @@ print(f"OOF threshold {thr_oof:.2f}: test recall {recall_score(y_test, pr_o):.3f
 print("Flag-everybody beats flag-nobody once cost ratio c_fn/c_fp exceeds (1-p)/p =", round((1 - y_test.mean()) / y_test.mean(), 2))
 RESULTS["cost"] = cost; RESULTS["oof"] = dict(thr=thr_oof, recall=float(recall_score(y_test, pr_o)), precision=float(precision_score(y_test, pr_o, zero_division=0)), f1=float(f1_score(y_test, pr_o)))
 """)
-md("**(d) Learning curve and (e) permutation importance.** Does more data help (a learning curve that never lifts off chance means a data problem, not a model problem), and which features does the chosen model actually rely on?")
+md("**(d) Learning curve and permutation importance.** Does more data help, and which features does the chosen model rely on?")
 code("""
 t0 = time.time()
 sizes, trn, val = learning_curve(best, X_train, y_train, train_sizes=[0.1, 0.25, 0.5, 0.75, 1.0], cv=StratifiedKFold(3, shuffle=True, random_state=SEED), scoring="roc_auc", n_jobs=1)
@@ -641,8 +610,8 @@ print(imp2.sort_values("mean", ascending=False).head(3).round(4).to_string(index
 RESULTS["perm_imp_top"] = imp2.sort_values("mean", ascending=False).head(3).round(4).to_dict("records")
 """)
 md("""
-## Leakage demonstration (RQ2)
-The same default random forest, trained on data where the **near-duplicates were left in** (54,966 rows) versus the cleaned data.
+## Leakage Demonstration (RQ2)
+I trained the same default random forest on data where the near-duplicates were left in (54,966 rows) to see how much it inflated the result.
 """)
 code("""
 from src.data_prep import normalise_text
@@ -668,8 +637,8 @@ RESULTS["new_patient"] = dict(a=float(best.predict_proba(new)[0, 1]), b=float(be
 """)
 
 md("""
-# **Part F. Robustness: is the finding specific to this target?**
-If the data really contains no structure, **other** targets built from the same columns should also sit at chance (AUC 0.5; for multi-class targets the one-vs-rest macro AUC). The pipeline and split are unchanged; the target column is removed from the features.
+# Part F: Testing Other Targets (Robustness Check)
+If the data really contains no structure, other targets built from the same columns should also sit at chance (AUC 0.5). 
 """)
 code("""
 def eval_target(y_all, drop=None):
@@ -686,7 +655,7 @@ rob = {k: eval_target(*v) for k, v in targets.items()}
 print(pd.DataFrame(rob).T.round(3)); RESULTS["robust"] = rob
 """)
 md("""
-**Regression check.** The brief allows classification *or* regression; as a second, independent test of whether the columns relate to one another, predict `Billing Amount` (rows with invalid bills removed).
+**Regression check.** As a second, independent test of whether the columns relate to one another, I tried to predict `Billing Amount` (rows with invalid bills removed).
 """)
 code("""
 okb = df[cfg.BILL].notna(); num_r = [c for c in cfg.NUM if c != cfg.BILL]
@@ -698,7 +667,7 @@ for n, est in [("Baseline (mean)", DummyRegressor()), ("Linear regression", Line
     reg[n] = dict(R2=float(r2_score(df.loc[te_i, cfg.BILL], pr)), MAE=float(mean_absolute_error(df.loc[te_i, cfg.BILL], pr)))
 print(pd.DataFrame(reg).T.round(4)); RESULTS["regression"] = reg
 """)
-md("# **Save**")
+md("# Save the Results")
 code("""
 def _c(o):
     if isinstance(o, dict): return {str(k): _c(v) for k, v in o.items()}

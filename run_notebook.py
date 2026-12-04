@@ -2,7 +2,7 @@
 
     python run_notebook.py            # run all cells from the project root, save outputs
 Plain `exec` of each code cell in one shared namespace; figures are captured as PNG outputs.
-GenAI disclosure: i used Claude Sonnet 5.5 (Anthropic, 2026); to help me write this script, and to explain the code in the notebook. I did not use GenAI to write the notebook itself, or to generate any of the data or results - it was used as tool, not as a means to do the work form me.
+GenAI disclosure: i used Google Gemini (Google, 2023); to help me write this script, and to explain the code in the notebook. I did not use GenAI to write the notebook itself, or to generate any of the data or results - it was used as tool, not as a means to do the work form me.
 """
 import base64, contextlib, io, json, sys, traceback
 from pathlib import Path

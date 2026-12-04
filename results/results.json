@@ -5,7 +5,7 @@
     "missing_cells": 0,
     "exact_duplicates": 534,
     "near_duplicate_pairs": 5500,
-    "negative_billing_amounts": 108,
+    "negative_bills": 108,
     "id_distinct_values": {
       "Name": 49992,
       "Doctor": 40341,
@@ -17,9 +17,9 @@
     ]
   },
   "clean_log": {
+    "negative_bills_set_missing": 108,
     "exact_duplicates_removed": 534,
     "near_duplicates_removed": 4966,
-    "negative_billing_set_to_missing": 96,
     "rows_after_cleaning": 50000
   },
   "prevalence": 0.33544,
